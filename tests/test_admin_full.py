@@ -359,6 +359,25 @@ def test_claim_registry_add_delete(tmp_path):
 
 
 # --- service provider CRUD --------------------------------------------------
+@mock.patch("os.kill")
+def test_upsert_sp_changing_protocol_replaces_entry(_kill, tmp_path):
+    """Upserting an existing path under a new protocol must not leave a duplicate."""
+    import yaml
+    app = _make_app(tmp_path)
+    client = _client(app)
+    _post(client, {
+        "action": "upsert_sp", "sp_protocol": "saml", "sp_path": "router",
+        "sp_url": "https://r.example/acs", "sp_token_duration": "60",
+    })
+    assert b"updated" in _post(client, {
+        "action": "upsert_sp", "sp_protocol": "oauth", "sp_path": "router",
+        "sp_url": "https://r.example/", "sp_token_duration": "267",
+    }).data
+    data = yaml.safe_load((tmp_path / "services.yaml").read_text())
+    assert "router" not in data.get("saml", {})
+    assert data["oauth"]["router"]["token_expiry_minutes"] == 267
+
+
 
 @mock.patch("os.kill")  # _save_services_yaml SIGHUPs its parent (pytest) to reload
 def test_upsert_and_update_and_delete_sp(_kill, tmp_path):

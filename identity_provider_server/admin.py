@@ -1521,7 +1521,13 @@ def register_admin_routes(
             data = _load_services_yaml()
             if sp_protocol not in data:
                 data[sp_protocol] = {}
-            is_update = sp_path in data.get(sp_protocol, {})
+            is_update = any(sp_path in entries for entries in data.values())
+            # Paths are unique across protocols, so an upsert replaces the
+            # entry even when the protocol changes.
+            for other_protocol in [k for k in data if k != sp_protocol]:
+                data[other_protocol].pop(sp_path, None)
+                if not data[other_protocol]:
+                    del data[other_protocol]
 
             # Use extended format to store duration
             if sp_protocol == "oauth":

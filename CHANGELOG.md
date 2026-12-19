@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+- Admin panel service provider update now replaces an existing path even when the
+  protocol changes (SAML to OAuth or back). Previously it left a duplicate entry
+  and the server failed to start with `Duplicate path ... across service providers`.
 
 ### Security
 
