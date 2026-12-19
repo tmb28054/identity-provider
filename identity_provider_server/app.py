@@ -1728,14 +1728,20 @@ def create_app(
     # _last_hash cursor is per-process — externalising chain state for a
     # multi-worker topology is deliberately out of scope (single-worker by
     # design); see docs/security.md.
-    if not audit.verify_chain():
-        logger.error("Audit log chain verification failed at startup")
+    _chain_problem = audit.verify_chain_detail()
+    if _chain_problem is not None:
+        _detail = (
+            f"first failure at line {_chain_problem['line']}"
+            + (f" ({_chain_problem['timestamp']})" if _chain_problem["timestamp"] else "")
+            + f": {_chain_problem['reason']}"
+        )
+        logger.error("Audit log chain verification failed at startup: %s", _detail)
         from . import notify
 
         notify.notify(
             "audit_chain_invalid",
             "audit log hash chain failed verification at startup "
-            "(possible truncation or tampering)",
+            f"(possible truncation or tampering); {_detail}",
             severity="critical",
         )
 

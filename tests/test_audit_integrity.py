@@ -182,14 +182,15 @@ def test_audit_render_shows_banner_when_chain_invalid(tmp_path):
 
     # Force the chain check to report failure for this render only.
     with mock.patch(
-        "identity_provider_server.audit.AuditLogger.verify_chain",
-        return_value=False,
+        "identity_provider_server.audit.AuditLogger.verify_chain_detail",
+        return_value={"line": 7, "timestamp": "2026-01-01T00:00:00", "reason": "sequence gap"},
     ):
         resp = client.post(
             "/admin/audit-log", data={"csrf_token": csrf, "auth_token": auth}
         )
     assert resp.status_code == 200
     assert b"integrity check FAILED" in resp.data
+    assert b"First failure: line 7 (2026-01-01T00:00:00): sequence gap" in resp.data
 
 
 def test_audit_render_no_banner_when_chain_ok(tmp_path):
@@ -240,3 +241,43 @@ def test_stdout_mirror_redacts_pii_but_disk_record_is_full(tmp_path, capsys):
     assert rec["username"] == "alice-wonderland"
     assert rec["user_agent"] == full_ua
     assert AuditLogger(str(tmp_path), chain_key=CHAIN_KEY).verify_chain() is True
+
+
+# --- verify_chain_detail ------------------------------------------------------
+
+def _detail_logger(tmp_path):
+    from identity_provider_server.audit import AuditLogger
+    return AuditLogger(tmp_path, chain_key="k", mirror_stdout=False)
+
+
+def test_detail_none_when_intact(tmp_path):
+    a = _detail_logger(tmp_path)
+    a.log(username="x", result="success")
+    a.log(username="y", result="failure")
+    assert a.verify_chain_detail() is None and a.verify_chain()
+
+
+def test_detail_reports_pre_chain_record(tmp_path):
+    (tmp_path / "audit.log").write_text('{"timestamp":"t0","username":"x"}\n')
+    d = _detail_logger(tmp_path).verify_chain_detail()
+    assert d["line"] == 1 and d["timestamp"] == "t0"
+    assert "before the hash chain" in d["reason"]
+
+
+def test_detail_reports_wrong_key(tmp_path):
+    from identity_provider_server.audit import AuditLogger
+    AuditLogger(tmp_path, chain_key="old", mirror_stdout=False).log(username="x")
+    d = AuditLogger(tmp_path, chain_key="new", mirror_stdout=False).verify_chain_detail()
+    assert d["line"] == 1 and "different audit chain key" in d["reason"]
+
+
+def test_detail_reports_gap_and_bad_json(tmp_path):
+    a = _detail_logger(tmp_path)
+    for n in range(3):
+        a.log(username=str(n))
+    lines = (tmp_path / "audit.log").read_text().splitlines()
+    (tmp_path / "audit.log").write_text("\n".join([lines[0], lines[2]]) + "\n")
+    d = a.verify_chain_detail()
+    assert d["line"] == 2 and "sequence gap" in d["reason"]
+    (tmp_path / "audit.log").write_text(lines[0] + "\nnot json\n")
+    assert "not valid JSON" in a.verify_chain_detail()["reason"]

@@ -94,6 +94,43 @@ rotation. The chain is verified at startup (a failure fires a `critical`
 failure shows an in-page integrity banner). If the key cannot be established the
 app fails closed rather than auditing on an ephemeral key.
 
+Both the startup notification and the in-page banner name the **first failing
+line**, its timestamp and the cause, for example "record has no chain fields
+(written before the hash chain existed)", "entry_hash does not verify (record
+altered, or signed with a different audit chain key)" or "sequence gap". Use
+this to tell a benign cause from truncation or tampering.
+
+#### Keeping the chain key safe
+
+`audit_chain.key` is deliberately **not** in the SMB backup set: whoever holds
+the share could otherwise rewrite the log and re-sign it. Instead,
+`scripts/deploy.py` keeps an off-host copy at `~/.idp/audit_chain.key` (0600) on
+the machine you deploy from:
+
+- host has a key and there is no local copy: the key is saved locally;
+- host has no key (rebuilt host, restored data directory): the local copy is
+  pushed back **before** the service starts, so no new key is minted;
+- the two differ: nothing is changed and the deploy prints a warning.
+
+If the host key is ever lost and no copy exists, the app creates a new key and
+every older record fails verification.
+
+#### Clearing a false-positive alert
+
+Never edit or delete lines in `audit.log`; that is indistinguishable from
+tampering. If the failure has a benign cause (records from before the chain
+existed, or a deliberate key change), rotate the log instead:
+
+1. Stop the service.
+2. Move `audit.log` to a dated, read-only archive such as
+   `audit.log.YYYY-MM-DD`, record its SHA-256, and copy it off-host.
+3. Start a new log whose first record names the archive, its line count and
+   hash (written with `AuditLogger.log`, so it is chained under the current key).
+4. Start the service and confirm the startup log has no chain error.
+
+The 2026-12-19 rotation followed these steps: records 0-589 predated the chain
+and records 590-627 were signed with a key that has since been replaced.
+
 The in-memory sequence/last-hash cursor is **per-process**: a verifiable chain
 assumes the documented **single-worker** topology. Running multiple workers over
 one file would require externalising chain state and is out of scope.

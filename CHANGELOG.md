@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after 24 hours: login is refused at once and the record is purged on the next
   request.
 - Copy button for the one-time temporary user credentials on the admin panel.
+- `scripts/deploy.py` keeps an off-host copy of the audit chain key at
+  `~/.idp/audit_chain.key` and restores it to the host before the service starts
+  if the host has lost it, so a rebuilt host does not raise a false integrity
+  alert.
+
+### Changed
+- The audit-log integrity alert (admin banner and startup notification) now
+  names the first failing line, its timestamp and the cause, such as records
+  from before the chain existed, a different chain key, or a sequence gap.
 ### Fixed
 - Admin panel service provider update now replaces an existing path even when the
   protocol changes (SAML to OAuth or back). Previously it left a duplicate entry

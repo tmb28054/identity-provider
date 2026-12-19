@@ -1820,7 +1820,8 @@ def register_admin_routes(
   <div style="background:#fde8e8;border:1px solid #f5b5b5;color:#d13212;padding:0.6rem 1rem;border-radius:6px;margin-bottom:1rem;font-size:0.85rem;font-weight:600;">
     &#9888; Audit log integrity check FAILED &mdash; the hash chain does not
     verify. The log may have been truncated or altered. Investigate immediately
-    and consult the off-host copy.</div>
+    and consult the off-host copy.
+    {% if chain_problem %}<div style="font-weight:400;margin-top:0.4rem;">First failure: line {{ chain_problem.line }}{% if chain_problem.timestamp %} ({{ chain_problem.timestamp }}){% endif %}: {{ chain_problem.reason }}.</div>{% endif %}</div>
   {% endif %}
   <p class="count">Showing {{ entries|length }} most recent entries</p>
   <div class="card">
@@ -1869,12 +1870,16 @@ def register_admin_routes(
         entries = []
         # Re-verify the hash chain on every render so an operator viewing the
         # log is warned in-band if it was truncated or rewritten (F4).
-        chain_ok = audit_logger.verify_chain() if audit_logger else True
+        chain_problem = audit_logger.verify_chain_detail() if audit_logger else None
+        chain_ok = chain_problem is None
         if audit_logger:
             entries = audit_logger.read_recent(500)
             _audit_admin(admin_user, "read_audit_log")
         resp = app.make_response(
-            render_template_string(ADMIN_AUDIT_LOG, entries=entries, chain_ok=chain_ok)
+            render_template_string(
+                ADMIN_AUDIT_LOG, entries=entries, chain_ok=chain_ok,
+                chain_problem=chain_problem,
+            )
         )
         resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         return resp

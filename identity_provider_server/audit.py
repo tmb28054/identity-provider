@@ -237,32 +237,66 @@ class AuditLogger:
                 pass
 
     def verify_chain(self) -> bool:
-        """Re-walk the on-disk hash chain; return True if intact.
+        """Re-walk the on-disk hash chain; return True if intact."""
+        return self.verify_chain_detail() is None
+
+    def verify_chain_detail(self) -> dict | None:
+        """Re-walk the on-disk hash chain and describe the first break.
 
         Detects truncation (gap in ``seq``) and any in-place rewrite (a record
         whose recomputed hash no longer matches the stored ``entry_hash`` or
         the following record's ``prev_hash``).
+
+        Returns:
+            ``None`` if the chain is intact. Otherwise a dict with ``line``
+            (1-based line number), ``timestamp`` (of the failing record, or
+            ``""``) and ``reason`` (a plain-language cause), so an operator can
+            tell a benign cause such as pre-chain records or a changed key from
+            truncation or tampering.
         """
         try:
             lines = self._log_path.read_text().strip().splitlines()
         except OSError:  # pragma: no cover - defensive
-            return False
+            return {"line": 0, "timestamp": "", "reason": "audit log could not be read"}
         prev = _CHAIN_GENESIS
         for expected_seq, line in enumerate(lines):
+            def _fail(reason: str, rec: dict | None = None, n: int = expected_seq) -> dict:
+                ts = rec.get("timestamp", "") if isinstance(rec, dict) else ""
+                return {"line": n + 1, "timestamp": ts, "reason": reason}
             try:
                 rec = json.loads(line)
             except json.JSONDecodeError:
-                return False
-            if int(rec.get("seq", -1)) != expected_seq:
-                return False
+                return _fail("line is not valid JSON (corrupted or partially written)")
+            if not isinstance(rec, dict):
+                return _fail("line is not a JSON object")
+            if "seq" not in rec or "entry_hash" not in rec:
+                return _fail(
+                    "record has no chain fields (written before the hash chain "
+                    "existed, or chain fields were stripped)", rec,
+                )
+            try:
+                seq = int(rec.get("seq", -1))
+            except (TypeError, ValueError):
+                seq = -1
+            if seq != expected_seq:
+                return _fail(
+                    f"sequence gap: expected seq {expected_seq}, found {rec.get('seq')} "
+                    "(records missing, inserted or reordered)", rec,
+                )
             if rec.get("prev_hash") != prev:
-                return False
+                return _fail(
+                    "prev_hash does not match the previous record (records "
+                    "removed, replaced or reordered)", rec,
+                )
             stored = rec.get("entry_hash", "")
             body = {k: v for k, v in rec.items() if k != "entry_hash"}
             if self._compute_hash(body, prev) != stored:
-                return False
+                return _fail(
+                    "entry_hash does not verify (record altered, or signed with "
+                    "a different audit chain key)", rec,
+                )
             prev = stored
-        return True
+        return None
 
     def read_recent(self, count: int = 100) -> list[dict]:
         """Read the most recent audit entries.
