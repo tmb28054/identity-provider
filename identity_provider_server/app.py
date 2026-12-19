@@ -827,6 +827,20 @@ _DUMMY_BCRYPT_HASH = b"$2b$12$xqbTfXWMEaMp3sym0SL0/.xghcHMx7WPgGncfpJYimAFLypk8d
 _DUMMY_PASSWORD = b"x"
 
 
+def _temp_user_expired(user: dict[str, Any], now: float | None = None) -> bool:
+    """Return True if a temporary account's ``expires_at`` has passed.
+
+    Accounts without an ``expires_at`` never expire. A malformed value fails
+    closed (treated as expired).
+    """
+    if "expires_at" not in user:
+        return False
+    try:
+        return float(user["expires_at"]) <= (time.time() if now is None else now)
+    except (TypeError, ValueError):
+        return True
+
+
 def _user_can_login(user: dict[str, Any]) -> bool:
     """Return True if the account is permitted to authenticate.
 
@@ -849,6 +863,8 @@ def _user_can_login(user: dict[str, Any]) -> bool:
     if user.get("must_set_password"):
         return False
     if user.get("enabled") is False:
+        return False
+    if _temp_user_expired(user):
         return False
     return bool(user.get("password")) or wf.has_passkey(user)
 
@@ -1915,10 +1931,24 @@ def create_app(
         except (OSError, ValueError) as e:
             logger.warning("Could not reload services.yaml: %s", e)
 
+    def _purge_expired_users() -> None:
+        """Delete expired temporary accounts (an in-memory scan per request)."""
+        now = time.time()
+        if use_adfs or users_path is None:
+            return
+        expired = [n for n, u in users.items() if "expires_at" in u and _temp_user_expired(u, now)]
+        if not expired:
+            return
+        for name in expired:
+            users.pop(name, None)
+        _save_users_and_update_mtime(users_path, users)
+        logger.info("Purged expired temporary users: %s", ", ".join(expired))
+
     @app.before_request
     def _before_request() -> None:
         g.csp_nonce = secrets.token_urlsafe(16)
         _reload_users_if_changed()
+        _purge_expired_users()
         _reload_services_if_changed()
 
     def _get_service(path: str) -> ServiceProvider | None:

@@ -1155,3 +1155,40 @@ def test_admin_rl_key_ip_only(tmp_path):
     for _ in range(3):
         bad_login()
     assert bad_login().status_code == 429
+
+
+# --- temporary users --------------------------------------------------------
+
+def test_add_temp_user_creates_numbered_expiring_accounts(tmp_path):
+    import time as _t
+
+    app = _make_app(tmp_path)
+    client = _client(app)
+    body = _post(client, {"action": "add_temp_user"}).data.decode()
+    assert "temp-user1" in body and "Temporary User Created" in body
+    stored = {u["username"]: u for u in json.loads((tmp_path / "users.json").read_text())}
+    tu = stored["temp-user1"]
+    assert tu["roles"] == [] and tu["claims"] == []
+    assert tu["totp_secret"] in body
+    assert 0 < tu["expires_at"] - _t.time() <= 86400
+    assert not tu.get("force_password_change")
+    # second one increments
+    assert "temp-user2" in _post(client, {"action": "add_temp_user"}).data.decode()
+    # secret is not shown again on reload
+    assert tu["totp_secret"] not in client.get("/admin").data.decode()
+
+
+def test_temp_user_expiry_purge_and_no_reuse(tmp_path):
+    app = _make_app(tmp_path)
+    client = _client(app)
+    _post(client, {"action": "add_temp_user"})
+    path = tmp_path / "users.json"
+    data = json.loads(path.read_text())
+    for u in data:
+        if u["username"] == "temp-user1":
+            u["expires_at"] = 1
+    path.write_text(json.dumps(data))
+    client.get("/health")  # hot-reload + purge on next request
+    names = {u["username"] for u in json.loads(path.read_text())}
+    assert "temp-user1" not in names
+    assert "temp-user2" in _post(client, {"action": "add_temp_user"}).data.decode()

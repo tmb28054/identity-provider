@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Added
+- Admin panel "Create Temporary User" button (local mode only). One click creates
+  the next `temp-userN` (counter persisted in `temp_user_counter.json`, never
+  reused) with a random password, TOTP enabled, and no roles or claims. The
+  username, password and base32 TOTP secret are shown once. The account expires
+  after 24 hours: login is refused at once and the record is purged on the next
+  request.
 ### Fixed
 - Admin panel service provider update now replaces an existing path even when the
   protocol changes (SAML to OAuth or back). Previously it left a duplicate entry

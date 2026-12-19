@@ -8,7 +8,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import secrets
+import string
 import subprocess  # nosec
 import sys
 import time
@@ -36,6 +38,7 @@ def _now_iso() -> str:
 # Path to the venv python + data dir are needed to trigger the privileged
 # backup/restore units and the connection test via sudo. These match the
 # deploy layout (scripts/deploy.py).
+TEMP_USER_LIFETIME = 24 * 3600  # temporary users last one day
 _SUDO = "/usr/bin/sudo"
 _SYSTEMCTL = "/bin/systemctl"
 
@@ -202,6 +205,27 @@ ADMIN_PANEL = """
     </table>
   </div>
 
+  {% if temp_creds %}
+  <h2>Temporary User Created</h2>
+  <div class="card" style="border:2px solid #ff9900;">
+    <p style="font-size:0.85rem;color:#d13212;margin-bottom:0.75rem;">Copy these now. They are shown only once. Expires {{ temp_creds.expires }}.</p>
+    <div class="info-row"><span class="label">Username:</span> <code>{{ temp_creds.username }}</code></div>
+    <div class="info-row"><span class="label">Password:</span> <code>{{ temp_creds.password }}</code></div>
+    <div class="info-row"><span class="label">TOTP secret (base32):</span> <code>{{ temp_creds.totp_secret }}</code></div>
+  </div>
+  {% endif %}
+  {% if temp_users_enabled %}
+  <h2>Temporary User</h2>
+  <div class="card">
+    <p style="font-size:0.85rem;color:#555;margin-bottom:0.75rem;">Creates the next <code>temp-userN</code> with a random password and MFA enabled, no roles or claims. It is deleted after 24 hours.</p>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="auth_token" value="{{ auth_token }}">
+      <input type="hidden" name="action" value="add_temp_user">
+      <button type="submit">Create Temporary User</button>
+    </form>
+  </div>
+  {% endif %}
   <h2>Add User</h2>
   <div class="card">
     <form method="post">
@@ -803,7 +827,29 @@ def register_admin_routes(
         os.kill(os.getppid(), signal.SIGHUP)
         logger.info("Sent SIGHUP to gunicorn master (pid=%d) to reload routes", os.getppid())
 
-    def _render_panel(auth_token: str, message: str = "", error: str = ""):
+    def _next_temp_username() -> str:
+        """Return the next ``temp-userN`` name and persist the counter.
+
+        The counter lives in ``temp_user_counter.json`` next to users.json and
+        only moves forward, so a name is never reused after its account is
+        purged. It is floored at the highest ``temp-userN`` still present.
+        """
+        path = users_path.parent / "temp_user_counter.json"
+        try:
+            last = int(json.loads(path.read_text()).get("last", 0))
+        except (OSError, ValueError, AttributeError):
+            last = 0
+        for name in users:
+            match = re.fullmatch(r"temp-user(\d+)", name)
+            if match:
+                last = max(last, int(match.group(1)))
+        last += 1
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(json.dumps({"last": last}))
+        return f"temp-user{last}"
+
+    def _render_panel(auth_token: str, message: str = "", error: str = "", temp_creds: dict | None = None):
         token = _csrf_token()
         users_list = list(users.values())
         all_claims = _load_claims_registry()
@@ -837,6 +883,8 @@ def register_admin_routes(
             auth_token=auth_token,
             message=message,
             error=error,
+            temp_creds=temp_creds,
+            temp_users_enabled=users_path is not None,
             csp_nonce=getattr(g, "csp_nonce", ""),
         ))
         resp.set_cookie("csrf_token", token, httponly=True, samesite="Strict")
@@ -1323,6 +1371,43 @@ def register_admin_routes(
                 _notify_grant_admin(admin_user, new_username)
             return _render_panel(auth_token, message=f"User '{new_username}' created.")
 
+        elif action == "add_temp_user":
+            if users_path is None:
+                return _render_panel(auth_token, error="Temporary users require local user mode.")
+            import bcrypt
+            from .totp import generate_secret
+            name = _next_temp_username()
+            alphabet = string.ascii_letters + string.digits
+            password = "".join(secrets.choice(alphabet) for _ in range(20)) + "-" + secrets.choice(string.digits)
+            password = "A" + "a" + password  # guarantee upper + lower + digit + symbol
+            totp_secret = generate_secret()
+            now = int(time.time())
+            expires_at = now + TEMP_USER_LIFETIME
+            users[name] = {
+                "username": name,
+                "password": bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode(),
+                "roles": [],
+                "claims": [],
+                "created_at": _now_iso(),
+                "enabled": True,
+                "session_epoch": now,
+                "totp_secret": totp_secret,
+                "password_changed_at": now,
+                "expires_at": expires_at,
+            }
+            save_users_fn(users_path, users)
+            logger.info("Admin %s created temporary user %s", admin_user, name)
+            _audit_admin(admin_user, "add_temp_user", name)
+            return _render_panel(
+                auth_token,
+                message=f"Temporary user '{name}' created.",
+                temp_creds={
+                    "username": name,
+                    "password": password,
+                    "totp_secret": totp_secret,
+                    "expires": datetime.fromtimestamp(expires_at, timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                },
+            )
         elif action == "delete_user":
             target = request.form.get("target_user", "")
             if target == admin_user:
