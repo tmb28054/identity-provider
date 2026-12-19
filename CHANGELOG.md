@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   username, password and base32 TOTP secret are shown once. The account expires
   after 24 hours: login is refused at once and the record is purged on the next
   request.
+- Copy button for the one-time temporary user credentials on the admin panel.
 ### Fixed
 - Admin panel service provider update now replaces an existing path even when the
   protocol changes (SAML to OAuth or back). Previously it left a duplicate entry

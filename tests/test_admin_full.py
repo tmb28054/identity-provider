@@ -1166,6 +1166,7 @@ def test_add_temp_user_creates_numbered_expiring_accounts(tmp_path):
     client = _client(app)
     body = _post(client, {"action": "add_temp_user"}).data.decode()
     assert "temp-user1" in body and "Temporary User Created" in body
+    assert 'id="copy-temp-creds"' in body and 'id="temp-creds"' in body
     stored = {u["username"]: u for u in json.loads((tmp_path / "users.json").read_text())}
     tu = stored["temp-user1"]
     assert tu["roles"] == [] and tu["claims"] == []

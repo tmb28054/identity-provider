@@ -209,9 +209,10 @@ ADMIN_PANEL = """
   <h2>Temporary User Created</h2>
   <div class="card" style="border:2px solid #ff9900;">
     <p style="font-size:0.85rem;color:#d13212;margin-bottom:0.75rem;">Copy these now. They are shown only once. Expires {{ temp_creds.expires }}.</p>
-    <div class="info-row"><span class="label">Username:</span> <code>{{ temp_creds.username }}</code></div>
-    <div class="info-row"><span class="label">Password:</span> <code>{{ temp_creds.password }}</code></div>
-    <div class="info-row"><span class="label">TOTP secret (base32):</span> <code>{{ temp_creds.totp_secret }}</code></div>
+    <textarea id="temp-creds" readonly rows="3" style="width:100%;font-family:monospace;font-size:0.9rem;padding:0.5rem;border:1px solid #ccc;border-radius:4px;resize:none;margin-bottom:0.5rem;">Username: {{ temp_creds.username }}
+Password: {{ temp_creds.password }}
+TOTP secret (base32): {{ temp_creds.totp_secret }}</textarea>
+    <button type="button" id="copy-temp-creds" class="btn-sm">Copy</button>
   </div>
   {% endif %}
   {% if temp_users_enabled %}
@@ -354,6 +355,25 @@ document.addEventListener("click", function (e) {
     if (msg && !window.confirm(msg)) { e.preventDefault(); }
   }
 });
+// Copy the one-time temporary-user credentials to the clipboard.
+(function () {
+  var btn = document.getElementById("copy-temp-creds");
+  var box = document.getElementById("temp-creds");
+  if (!btn || !box) { return; }
+  btn.addEventListener("click", function () {
+    var done = function () {
+      btn.textContent = "Copied";
+      setTimeout(function () { btn.textContent = "Copy"; }, 2000);
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(box.value).then(done);
+    } else {
+      box.select();
+      document.execCommand("copy");
+      done();
+    }
+  });
+})();
 </script>
 </body>
 </html>
